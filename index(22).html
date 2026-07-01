@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ballpark Passport · 30 in '26</title>
+<meta name="description" content="Track every MLB ballpark you and your crew have visited.">
+
+<!-- Leaflet (map) -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<!-- Fonts: Oswald (scoreboard/display) + Inter (body) + Space Mono (stats) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+<style>
+/* ===================================================================
+   BALLPARK PASSPORT — design tokens
+   Direction: a night game under the lights. Deep navy sky, warm
+   floodlight gold, infield-clay terracotta, grass green. Scoreboard
+   typography (Oswald) for headers, mono digits (Space Mono) for
+   stats, Inter for body copy. Signature element: the pin/legend
+   system reads like an actual scoreboard — dim outline vs. lit gold.
+   =================================================================== */
+
+:root {
+  --bg: #0B1220;
+  --bg-deep: #070C16;
+  --surface: #121B2E;
+  --surface-2: #1A2640;
+  --surface-3: #223153;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-bright: rgba(242, 193, 78, 0.35);
+
+  --grass: #2FAE63;
+  --grass-dim: #1C5F3A;
+  --gold: #F2C14E;
+  --gold-dim: #8A6B1F;
+  --clay: #C2693A;
+
+  --text: #EDF1F7;
+  --text-dim: #93A0BE;
+  --text-faint: #5C6986;
+
+  --font-display: 'Oswald', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-mono: 'Space Mono', monospace;
+
+  --radius: 14px;
+  --radius-sm: 8px;
+  --shadow-lift: 0 12px 32px rgba(0,0,0,0.45);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background-image:
+    radial-gradient(circle at 15% 0%, rgba(47, 174, 99, 0.10), transparent 45%),
+    radial-gradient(circle at 85% 10%, rgba(242, 193, 78, 0.08), transparent 40%);
+  background-attachment: fixed;
+}
+
+h1, h2, h3, h4 { font-family: var(--font-display); margin: 0; letter-spacing: 0.02em; }
+p { margin: 0; }
+button { font-family: var(--font-body); cursor: pointer; }
+
+::selection { background: var(--gold); color: #1a1306; }
+
+/* ---------------- Buttons ---------------- */
+.btn {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.95rem;
+  padding: 12px 20px;
+  border-radius: var(--radius-sm);
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.btn:hover { transform: translateY(-1px); border-color: var(--border-bright); }
+.btn:active { transform: translateY(0); }
+.btn-block { width: 100%; }
+.btn-primary {
+  background: linear-gradient(180deg, var(--grass) 0%, var(--grass-dim) 100%);
+  border-color: transparent;
+  color: #06150C;
+}
+.btn-accent {
+  background: linear-gradient(180deg, var(--gold) 0%, #C99A2E 100%);
+  border-color: transparent;
+  color: #1A1306;
+  font-weight: 700;
+}
+
+/* =====================================================================
+   NAME GATE
+   ===================================================================== */
+.name-gate {
+  position: fixed; inset: 0; z-index: 200;
+  background:
+    radial-gradient(circle at 50% 20%, rgba(242,193,78,0.12), transparent 50%),
+    var(--bg-deep);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+.name-gate.hidden { display: none; }
+.name-gate-card {
+  width: 100%; max-width: 420px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 36px 32px;
+  box-shadow: var(--shadow-lift);
+  text-align: center;
+}
+.name-gate-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.18em;
+  color: var(--gold);
+  margin-bottom: 10px;
+}
+.name-gate-title { font-size: 2.2rem; }
+.name-gate-sub { color: var(--text-dim); margin: 10px 0 24px; font-size: 0.95rem; }
+.name-input {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 1rem;
+  margin-bottom: 16px;
+  font-family: var(--font-body);
+}
+.name-input:focus { outline: none; border-color: var(--gold); }
+
+/* =====================================================================
+   HEADER / SCOREBOARD
+   ===================================================================== */
+.scoreboard {
+  background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 50;
+}
+.scoreboard-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 18px 24px 14px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-mark { font-size: 1.8rem; }
+.brand-title { font-family: var(--font-display); font-size: 1.3rem; line-height: 1.1; }
+.brand-sub { color: var(--text-dim); font-size: 0.78rem; }
+
+.stat-strip {
+  display: flex; gap: 10px;
+  margin-left: auto;
+}
+.stat-cell {
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 16px;
+  text-align: center;
+  min-width: 84px;
+}
+.stat-value {
+  font-family: var(--font-mono);
+  font-size: 1.3rem;
+  color: var(--gold);
+  font-weight: 700;
+}
+.stat-of { color: var(--text-faint); font-size: 0.9rem; }
+.stat-label { font-size: 0.65rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 2px; }
+
+.header-actions { display: flex; align-items: center; gap: 14px; }
+.current-player {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.current-player::before { content: "▸ "; color: var(--grass); }
+
+.tabs {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  gap: 4px;
+  padding: 0 24px;
+}
+.tab {
+  background: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: var(--text-dim);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  letter-spacing: 0.03em;
+  padding: 10px 16px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--gold); border-bottom-color: var(--gold); }
+
+/* =====================================================================
+   VIEWS
+   ===================================================================== */
+.view { display: none; }
+.view.active { display: block; }
+
+#view-map.active { display: flex; }
+#map {
+  width: 100%;
+  height: calc(100vh - 132px);
+  min-height: 480px;
+  background: var(--bg-deep);
+}
+
+.legend {
+  position: absolute;
+  bottom: 28px;
+  left: 24px;
+  background: rgba(18, 27, 46, 0.92);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  z-index: 40;
+  backdrop-filter: blur(6px);
+}
+.legend-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.pin-dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+.pin-dot--visited { background: var(--gold); box-shadow: 0 0 8px rgba(242,193,78,0.8); }
+.pin-dot--unvisited { background: transparent; border: 2px solid var(--text-faint); }
+
+/* Leaflet pin styling */
+.bp-pin {
+  width: 22px; height: 22px;
+  background: var(--surface-2);
+  border: 2px solid var(--text-faint);
+  clip-path: polygon(50% 0%, 100% 38%, 82% 100%, 18% 100%, 0% 38%);
+  transition: transform 0.15s ease;
+}
+.bp-pin--visited {
+  background: var(--gold);
+  border-color: #fff7df;
+  box-shadow: 0 0 14px rgba(242,193,78,0.85);
+}
+.bp-pin-wrap:hover .bp-pin { transform: scale(1.25); }
+
+.leaflet-popup-content-wrapper {
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.leaflet-popup-tip { background: var(--surface); }
+.leaflet-popup-content { font-family: var(--font-body); margin: 12px 14px; }
+.popup-team { font-family: var(--font-display); font-size: 1rem; color: var(--gold); }
+.popup-park { font-size: 0.85rem; color: var(--text-dim); margin: 2px 0 8px; }
+.popup-btn {
+  display: inline-block;
+  font-size: 0.8rem;
+  color: var(--bg-deep);
+  background: var(--gold);
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* =====================================================================
+   LEADERBOARD
+   ===================================================================== */
+.panel-wrap { max-width: 880px; margin: 0 auto; padding: 36px 24px 80px; }
+.section-title { font-size: 1.8rem; }
+.section-sub { color: var(--text-dim); margin-top: 6px; margin-bottom: 28px; font-size: 0.92rem; }
+
+.leaderboard-list { display: flex; flex-direction: column; gap: 10px; }
+.lb-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px 18px;
+}
+.lb-rank {
+  font-family: var(--font-mono);
+  font-size: 1.1rem;
+  color: var(--text-faint);
+  width: 28px;
+  text-align: center;
+}
+.lb-row--top1 .lb-rank { color: var(--gold); font-weight: 700; }
+.lb-row--top1 { border-color: var(--border-bright); }
+.lb-name { font-weight: 600; flex: 1; }
+.lb-bar-track {
+  flex: 2;
+  height: 8px;
+  background: var(--surface-3);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.lb-bar-fill { height: 100%; background: linear-gradient(90deg, var(--grass-dim), var(--grass)); }
+.lb-count {
+  font-family: var(--font-mono);
+  color: var(--gold);
+  min-width: 56px;
+  text-align: right;
+  font-size: 0.92rem;
+}
+.empty-state {
+  text-align: center;
+  color: var(--text-dim);
+  padding: 60px 20px;
+  font-size: 0.95rem;
+}
+
+/* =====================================================================
+   FEED
+   ===================================================================== */
+.feed-list { display: flex; flex-direction: column; gap: 14px; }
+.feed-card {
+  display: flex;
+  gap: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.feed-thumb {
+  width: 84px; height: 84px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  background: var(--surface-3);
+  flex-shrink: 0;
+}
+.feed-thumb-fallback {
+  width: 84px; height: 84px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.6rem;
+  flex-shrink: 0;
+}
+.feed-body { flex: 1; min-width: 0; }
+.feed-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.feed-name { font-weight: 700; }
+.feed-date { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-faint); }
+.feed-park { color: var(--gold); font-size: 0.88rem; margin-top: 2px; }
+.feed-stars { color: var(--gold); font-size: 0.8rem; margin-top: 4px; letter-spacing: 1px; }
+.feed-notes { color: var(--text-dim); font-size: 0.85rem; margin-top: 6px; line-height: 1.4; }
+
+/* =====================================================================
+   MODALS
+   ===================================================================== */
+.modal-backdrop {
+  position: fixed; inset: 0;
+  background: rgba(5, 8, 16, 0.78);
+  backdrop-filter: blur(4px);
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  overflow-y: auto;
+  z-index: 150;
+  padding: 40px 16px;
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+  position: relative;
+  width: 100%; max-width: 480px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lift);
+  overflow: hidden;
+}
+.modal-close {
+  position: absolute; top: 12px; right: 12px;
+  background: rgba(0,0,0,0.4);
+  border: none; color: var(--text);
+  width: 32px; height: 32px; border-radius: 50%;
+  font-size: 0.9rem;
+  z-index: 5;
+}
+
+/* Stadium detail */
+.stadium-modal-media { width: 100%; height: 200px; position: relative; background: var(--surface-3); }
+.stadium-modal-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.stadium-modal-media-fallback {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 3rem; color: var(--text-faint);
+}
+.stadium-modal-body { padding: 22px 24px 26px; }
+.stadium-modal-league { font-family: var(--font-mono); font-size: 0.72rem; color: var(--gold); letter-spacing: 0.1em; }
+.stadium-modal-name { font-size: 1.5rem; margin-top: 4px; }
+.stadium-modal-team { color: var(--text-dim); font-size: 0.9rem; margin-top: 2px; }
+.stadium-modal-blurb { color: var(--text-dim); font-size: 0.88rem; line-height: 1.5; margin-top: 14px; }
+.stadium-modal-facts {
+  display: flex; gap: 18px; margin-top: 16px;
+  padding: 14px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+}
+.fact-label { display: block; font-size: 0.68rem; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.06em; }
+.fact-value { display: block; font-family: var(--font-mono); font-size: 0.95rem; color: var(--text); margin-top: 2px; }
+.stadium-modal-note { font-size: 0.8rem; color: var(--clay); margin-top: 12px; font-style: italic; }
+.stadium-modal-visits { margin-top: 18px; }
+.stadium-modal-visits h4 { font-size: 0.95rem; margin-bottom: 8px; }
+.mini-visits-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; max-height: 160px; overflow-y: auto; }
+.mini-visit-row {
+  display: flex; justify-content: space-between;
+  font-size: 0.82rem; color: var(--text-dim);
+  background: var(--surface-2); padding: 7px 10px; border-radius: 6px;
+}
+.mini-visit-row b { color: var(--text); }
+
+/* Log visit / ticket stub */
+.log-modal { max-width: 460px; }
+.ticket-stub { padding: 26px 26px 24px; }
+.ticket-eyebrow { font-family: var(--font-mono); font-size: 0.68rem; color: var(--gold); letter-spacing: 0.12em; }
+.ticket-title { font-size: 1.5rem; margin: 6px 0 18px; }
+.field-label { display: block; font-size: 0.78rem; color: var(--text-dim); margin: 14px 0 6px; font-weight: 600; }
+.field-input {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  font-size: 0.92rem;
+  font-family: var(--font-body);
+}
+.field-input:focus { outline: none; border-color: var(--gold); }
+textarea.field-input { resize: vertical; }
+
+.star-picker { font-size: 1.6rem; color: var(--surface-3); letter-spacing: 4px; cursor: pointer; }
+.star-picker span { transition: color 0.1s ease; }
+.star-picker span.lit { color: var(--gold); }
+
+.photo-preview-wrap { margin-top: 10px; }
+.photo-preview-wrap img { max-width: 100%; max-height: 160px; border-radius: var(--radius-sm); display: block; }
+
+.log-status { margin-top: 12px; font-size: 0.85rem; text-align: center; min-height: 1.2em; }
+.log-status.success { color: var(--grass); }
+.log-status.error { color: var(--clay); }
+
+#logVisitForm .btn { margin-top: 20px; }
+
+/* =====================================================================
+   RESPONSIVE
+   ===================================================================== */
+@media (max-width: 720px) {
+  .scoreboard-inner { gap: 14px; }
+  .stat-strip { margin-left: 0; order: 3; width: 100%; justify-content: space-between; }
+  .stat-cell { flex: 1; min-width: 0; }
+  .header-actions { margin-left: auto; }
+  #map { height: calc(100vh - 180px); }
+  .legend { left: 12px; bottom: 16px; padding: 8px 10px; font-size: 0.7rem; }
+  .stadium-modal-facts { flex-wrap: wrap; gap: 12px; }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+/* Visible keyboard focus */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+</style>
+</head>
+<body>
+
+<!-- ============== NAME GATE ============== -->
+<div id="nameGate" class="name-gate">
+  <div class="name-gate-card">
+    <div class="name-gate-eyebrow">BALLPARK PASSPORT</div>
+    <h1 class="name-gate-title">Who's up?</h1>
+    <p class="name-gate-sub">Pick your name from the lineup, or add yourself to it.</p>
+    <input id="nameInput" class="name-input" type="text" list="knownPlayers" placeholder="Type your name…" autocomplete="off">
+    <datalist id="knownPlayers"></datalist>
+    <button id="nameSubmit" class="btn btn-primary btn-block">Step up to the plate</button>
+  </div>
+</div>
+
+<!-- ============== HEADER / SCOREBOARD ============== -->
+<header class="scoreboard">
+  <div class="scoreboard-inner">
+    <div class="brand">
+      <span class="brand-mark">⚾</span>
+      <div class="brand-text">
+        <div class="brand-title">Ballpark Passport</div>
+        <div class="brand-sub">30 parks. One crew. Race to fill the map.</div>
+      </div>
+    </div>
+
+    <div class="stat-strip" id="statStrip">
+      <div class="stat-cell">
+        <div class="stat-value" id="statParksCovered">0<span class="stat-of">/30</span></div>
+        <div class="stat-label">Parks logged</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-value" id="statTotalVisits">0</div>
+        <div class="stat-label">Total visits</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-value" id="statPlayers">0</div>
+        <div class="stat-label">In the lineup</div>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <span class="current-player" id="currentPlayerBadge"></span>
+      <button class="btn btn-accent" id="logVisitBtn">+ Log a visit</button>
+    </div>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab active" data-view="map">Map</button>
+    <button class="tab" data-view="leaderboard">Leaderboard</button>
+    <button class="tab" data-view="feed">Recent visits</button>
+  </nav>
+</header>
+
+<!-- ============== MAP VIEW ============== -->
+<main id="view-map" class="view active">
+  <div id="map"></div>
+
+  <div class="legend">
+    <div class="legend-row"><span class="pin-dot pin-dot--visited"></span> Logged by the crew</div>
+    <div class="legend-row"><span class="pin-dot pin-dot--unvisited"></span> Still on the board</div>
+  </div>
+</main>
+
+<!-- ============== LEADERBOARD VIEW ============== -->
+<section id="view-leaderboard" class="view">
+  <div class="panel-wrap">
+    <h2 class="section-title">Leaderboard</h2>
+    <p class="section-sub">Ranked by unique parks visited. Ties broken by total visits.</p>
+    <div id="leaderboardList" class="leaderboard-list"></div>
+  </div>
+</section>
+
+<!-- ============== FEED VIEW ============== -->
+<section id="view-feed" class="view">
+  <div class="panel-wrap">
+    <h2 class="section-title">Recent visits</h2>
+    <p class="section-sub">Latest stamps in the passport.</p>
+    <div id="feedList" class="feed-list"></div>
+  </div>
+</section>
+
+<!-- ============== STADIUM DETAIL MODAL ============== -->
+<div id="stadiumModal" class="modal-backdrop">
+  <div class="modal stadium-modal">
+    <button class="modal-close" data-close="stadiumModal">✕</button>
+    <div class="stadium-modal-media">
+      <img id="stadiumModalImg" src="" alt="">
+      <div class="stadium-modal-media-fallback" id="stadiumModalImgFallback">⚾</div>
+    </div>
+    <div class="stadium-modal-body">
+      <div class="stadium-modal-league" id="stadiumModalLeague"></div>
+      <h3 class="stadium-modal-name" id="stadiumModalName"></h3>
+      <div class="stadium-modal-team" id="stadiumModalTeam"></div>
+      <p class="stadium-modal-blurb" id="stadiumModalBlurb"></p>
+      <div class="stadium-modal-facts">
+        <div><span class="fact-label">Opened</span><span class="fact-value" id="stadiumModalOpened"></span></div>
+        <div><span class="fact-label">Capacity</span><span class="fact-value" id="stadiumModalCapacity"></span></div>
+        <div><span class="fact-label">City</span><span class="fact-value" id="stadiumModalCity"></span></div>
+      </div>
+      <div class="stadium-modal-note" id="stadiumModalNote"></div>
+
+      <div class="stadium-modal-visits">
+        <h4>Crew visits here</h4>
+        <div id="stadiumModalVisitsList" class="mini-visits-list"></div>
+      </div>
+
+      <button class="btn btn-accent btn-block" id="stadiumModalLogBtn">Log a visit here</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============== LOG VISIT MODAL ============== -->
+<div id="logModal" class="modal-backdrop">
+  <div class="modal log-modal">
+    <button class="modal-close" data-close="logModal">✕</button>
+    <div class="ticket-stub">
+      <div class="ticket-eyebrow">ADMIT ONE — LOG YOUR VISIT</div>
+      <h3 class="ticket-title">Stamp the passport</h3>
+
+      <form id="logVisitForm">
+        <label class="field-label">Ballpark</label>
+        <select id="logStadiumSelect" class="field-input" required></select>
+
+        <label class="field-label">Who's logging this?</label>
+        <input id="logPlayerName" class="field-input" type="text" required>
+
+        <label class="field-label">Date of visit</label>
+        <input id="logDate" class="field-input" type="date" required>
+
+        <label class="field-label">Rate the trip</label>
+        <div class="star-picker" id="starPicker">
+          <span data-star="1">★</span><span data-star="2">★</span><span data-star="3">★</span><span data-star="4">★</span><span data-star="5">★</span>
+        </div>
+
+        <label class="field-label">Notes</label>
+        <textarea id="logNotes" class="field-input" rows="3" placeholder="What stood out? Food, seats, a home run ball..."></textarea>
+
+        <label class="field-label">Photo</label>
+        <input id="logPhoto" class="field-input" type="file" accept="image/*">
+        <div id="logPhotoPreviewWrap" class="photo-preview-wrap"></div>
+
+        <button type="submit" class="btn btn-primary btn-block" id="logSubmitBtn">Punch the ticket</button>
+        <div id="logStatus" class="log-status"></div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// MLB Ballpark dataset — 2026 season home stadiums
+// wikiTitle is used to pull a live photo + blurb from the
+// Wikipedia REST API at runtime (see fetchStadiumMedia in app.js)
+// ============================================================
+
+const STADIUMS = [
+  // ---------------- AL East ----------------
+  { id: "orioles", team: "Baltimore Orioles", league: "AL East", name: "Oriole Park at Camden Yards", city: "Baltimore, MD", lat: 39.2839, lng: -76.6217, opened: 1992, capacity: 45971, wikiTitle: "Oriole_Park_at_Camden_Yards" },
+  { id: "redsox", team: "Boston Red Sox", league: "AL East", name: "Fenway Park", city: "Boston, MA", lat: 42.3467, lng: -71.0972, opened: 1912, capacity: 37755, wikiTitle: "Fenway_Park" },
+  { id: "yankees", team: "New York Yankees", league: "AL East", name: "Yankee Stadium", city: "Bronx, NY", lat: 40.8296, lng: -73.9262, opened: 2009, capacity: 46537, wikiTitle: "Yankee_Stadium" },
+  { id: "rays", team: "Tampa Bay Rays", league: "AL East", name: "Tropicana Field", city: "St. Petersburg, FL", lat: 27.7683, lng: -82.6534, opened: 1990, capacity: 25000, wikiTitle: "Tropicana_Field" },
+  { id: "bluejays", team: "Toronto Blue Jays", league: "AL East", name: "Rogers Centre", city: "Toronto, ON", lat: 43.6414, lng: -79.3894, opened: 1989, capacity: 41500, wikiTitle: "Rogers_Centre" },
+
+  // ---------------- AL Central ----------------
+  { id: "whitesox", team: "Chicago White Sox", league: "AL Central", name: "Rate Field", city: "Chicago, IL", lat: 41.8299, lng: -87.6338, opened: 1991, capacity: 40615, wikiTitle: "Rate_Field" },
+  { id: "guardians", team: "Cleveland Guardians", league: "AL Central", name: "Progressive Field", city: "Cleveland, OH", lat: 41.4962, lng: -81.6852, opened: 1994, capacity: 34830, wikiTitle: "Progressive_Field" },
+  { id: "tigers", team: "Detroit Tigers", league: "AL Central", name: "Comerica Park", city: "Detroit, MI", lat: 42.3390, lng: -83.0485, opened: 2000, capacity: 41083, wikiTitle: "Comerica_Park" },
+  { id: "royals", team: "Kansas City Royals", league: "AL Central", name: "Kauffman Stadium", city: "Kansas City, MO", lat: 39.0517, lng: -94.4803, opened: 1973, capacity: 37903, wikiTitle: "Kauffman_Stadium" },
+  { id: "twins", team: "Minnesota Twins", league: "AL Central", name: "Target Field", city: "Minneapolis, MN", lat: 44.9817, lng: -93.2776, opened: 2010, capacity: 38544, wikiTitle: "Target_Field" },
+
+  // ---------------- AL West ----------------
+  { id: "astros", team: "Houston Astros", league: "AL West", name: "Daikin Park", city: "Houston, TX", lat: 29.7572, lng: -95.3552, opened: 2000, capacity: 41168, wikiTitle: "Minute_Maid_Park" },
+  { id: "angels", team: "Los Angeles Angels", league: "AL West", name: "Angel Stadium", city: "Anaheim, CA", lat: 33.8003, lng: -117.8827, opened: 1966, capacity: 45050, wikiTitle: "Angel_Stadium" },
+  { id: "athletics", team: "Athletics", league: "AL West", name: "Sutter Health Park", city: "West Sacramento, CA", lat: 38.5805, lng: -121.5122, opened: 2000, capacity: 14014, wikiTitle: "Sutter_Health_Park", note: "Temporary home through 2027 ahead of the Las Vegas move." },
+  { id: "mariners", team: "Seattle Mariners", league: "AL West", name: "T-Mobile Park", city: "Seattle, WA", lat: 47.5914, lng: -122.3325, opened: 1999, capacity: 47929, wikiTitle: "T-Mobile_Park" },
+  { id: "rangers", team: "Texas Rangers", league: "AL West", name: "Globe Life Field", city: "Arlington, TX", lat: 32.7473, lng: -97.0832, opened: 2020, capacity: 40300, wikiTitle: "Globe_Life_Field" },
+
+  // ---------------- NL East ----------------
+  { id: "braves", team: "Atlanta Braves", league: "NL East", name: "Truist Park", city: "Atlanta, GA", lat: 33.8908, lng: -84.4678, opened: 2017, capacity: 41084, wikiTitle: "Truist_Park" },
+  { id: "marlins", team: "Miami Marlins", league: "NL East", name: "loanDepot Park", city: "Miami, FL", lat: 25.7781, lng: -80.2196, opened: 2012, capacity: 36742, wikiTitle: "LoanDepot_Park" },
+  { id: "mets", team: "New York Mets", league: "NL East", name: "Citi Field", city: "Queens, NY", lat: 40.7571, lng: -73.8458, opened: 2009, capacity: 41922, wikiTitle: "Citi_Field" },
+  { id: "phillies", team: "Philadelphia Phillies", league: "NL East", name: "Citizens Bank Park", city: "Philadelphia, PA", lat: 39.9061, lng: -75.1665, opened: 2004, capacity: 42792, wikiTitle: "Citizens_Bank_Park" },
+  { id: "nationals", team: "Washington Nationals", league: "NL East", name: "Nationals Park", city: "Washington, DC", lat: 38.8730, lng: -77.0074, opened: 2008, capacity: 41339, wikiTitle: "Nationals_Park" },
+
+  // ---------------- NL Central ----------------
+  { id: "cubs", team: "Chicago Cubs", league: "NL Central", name: "Wrigley Field", city: "Chicago, IL", lat: 41.9484, lng: -87.6553, opened: 1914, capacity: 41649, wikiTitle: "Wrigley_Field" },
+  { id: "reds", team: "Cincinnati Reds", league: "NL Central", name: "Great American Ball Park", city: "Cincinnati, OH", lat: 39.0975, lng: -84.5061, opened: 2003, capacity: 42319, wikiTitle: "Great_American_Ball_Park" },
+  { id: "brewers", team: "Milwaukee Brewers", league: "NL Central", name: "American Family Field", city: "Milwaukee, WI", lat: 43.0280, lng: -87.9712, opened: 2001, capacity: 41900, wikiTitle: "American_Family_Field" },
+  { id: "pirates", team: "Pittsburgh Pirates", league: "NL Central", name: "PNC Park", city: "Pittsburgh, PA", lat: 40.4469, lng: -80.0057, opened: 2001, capacity: 38747, wikiTitle: "PNC_Park" },
+  { id: "cardinals", team: "St. Louis Cardinals", league: "NL Central", name: "Busch Stadium", city: "St. Louis, MO", lat: 38.6226, lng: -90.1928, opened: 2006, capacity: 44494, wikiTitle: "Busch_Stadium" },
+
+  // ---------------- NL West ----------------
+  { id: "dbacks", team: "Arizona Diamondbacks", league: "NL West", name: "Chase Field", city: "Phoenix, AZ", lat: 33.4455, lng: -112.0667, opened: 1998, capacity: 48519, wikiTitle: "Chase_Field" },
+  { id: "rockies", team: "Colorado Rockies", league: "NL West", name: "Coors Field", city: "Denver, CO", lat: 39.7559, lng: -104.9942, opened: 1995, capacity: 46897, wikiTitle: "Coors_Field" },
+  { id: "dodgers", team: "Los Angeles Dodgers", league: "NL West", name: "Dodger Stadium", city: "Los Angeles, CA", lat: 34.0739, lng: -118.2400, opened: 1962, capacity: 56000, wikiTitle: "Dodger_Stadium" },
+  { id: "padres", team: "San Diego Padres", league: "NL West", name: "Petco Park", city: "San Diego, CA", lat: 32.7073, lng: -117.1566, opened: 2004, capacity: 40209, wikiTitle: "Petco_Park" },
+  { id: "giants", team: "San Francisco Giants", league: "NL West", name: "Oracle Park", city: "San Francisco, CA", lat: 37.7786, lng: -122.3893, opened: 2000, capacity: 41265, wikiTitle: "Oracle_Park" },
+];
+
+// Helper lookups used throughout app.js
+const STADIUM_BY_ID = Object.fromEntries(STADIUMS.map(s => [s.id, s]));
+
+</script>
+
+<script type="module">
+// ============================================================
+// Firebase configuration
+// ------------------------------------------------------------
+// 1. Go to https://console.firebase.google.com -> create a project
+// 2. Add a Web App (</> icon) -> copy the firebaseConfig object
+// 3. Paste your values below, replacing the placeholders
+// 4. In the Firebase console, enable Firestore Database + Storage
+// 5. See the security rules in README.md
+// ============================================================
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+  projectId: "YOUR_PROJECT_ID",
+  storageBucket: "YOUR_PROJECT_ID.firebasestorage.app",
+  messagingSenderId: "YOUR_SENDER_ID",
+  appId: "YOUR_APP_ID"
+};
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js";
+import {
+  getFirestore, collection, addDoc, getDocs, doc, setDoc,
+  onSnapshot, query, orderBy, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
+import {
+  getStorage, ref, uploadBytes, getDownloadURL
+} from "https://www.gstatic.com/firebasejs/10.13.2/firebase-storage.js";
+
+// ---------------------------------------------------------------
+// Firebase init
+// ---------------------------------------------------------------
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const storage = getStorage(app);
+
+// ---------------------------------------------------------------
+// State
+// ---------------------------------------------------------------
+let visits = [];          // all visit docs from Firestore
+let players = [];         // known player names ('players' collection)
+let currentPlayer = localStorage.getItem('bp_playerName') || '';
+let map, markers = {};
+let pendingPhotoFile = null;
+let selectedRating = 0;
+let prefillStadiumId = null;
+
+// ---------------------------------------------------------------
+// Wikipedia media fetch (free, no key, client-side CORS-enabled)
+// ---------------------------------------------------------------
+async function fetchStadiumMedia(wikiTitle) {
+  const cacheKey = 'bp_wiki_' + wikiTitle;
+  const cached = sessionStorage.getItem(cacheKey);
+  if (cached) return JSON.parse(cached);
+  try {
+    const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`);
+    if (!res.ok) throw new Error('Wikipedia fetch failed');
+    const data = await res.json();
+    const result = {
+      extract: data.extract || '',
+      image: (data.thumbnail && data.thumbnail.source) || (data.originalimage && data.originalimage.source) || null
+    };
+    sessionStorage.setItem(cacheKey, JSON.stringify(result));
+    return result;
+  } catch (e) {
+    return { extract: '', image: null };
+  }
+}
+
+// ---------------------------------------------------------------
+// Name gate
+// ---------------------------------------------------------------
+const nameGate = document.getElementById('nameGate');
+const nameInput = document.getElementById('nameInput');
+const knownPlayersList = document.getElementById('knownPlayers');
+const currentPlayerBadge = document.getElementById('currentPlayerBadge');
+
+function showNameGate() { nameGate.classList.remove('hidden'); }
+function hideNameGate() { nameGate.classList.add('hidden'); }
+
+async function upsertPlayer(name) {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  try {
+    await setDoc(doc(db, 'players', trimmed.toLowerCase()), {
+      name: trimmed,
+      lastActive: serverTimestamp()
+    }, { merge: true });
+  } catch (e) {
+    console.error('Could not save player:', e);
+  }
+}
+
+document.getElementById('nameSubmit').addEventListener('click', async () => {
+  const name = nameInput.value.trim();
+  if (!name) { nameInput.focus(); return; }
+  currentPlayer = name;
+  localStorage.setItem('bp_playerName', name);
+  currentPlayerBadge.textContent = name;
+  await upsertPlayer(name);
+  hideNameGate();
+});
+
+if (currentPlayer) {
+  currentPlayerBadge.textContent = currentPlayer;
+  hideNameGate();
+} else {
+  showNameGate();
+}
+
+document.getElementById('currentPlayerBadge').addEventListener('click', () => {
+  nameInput.value = currentPlayer;
+  showNameGate();
+});
+
+// ---------------------------------------------------------------
+// Tabs
+// ---------------------------------------------------------------
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    tab.classList.add('active');
+    const view = tab.dataset.view;
+    document.getElementById('view-' + view).classList.add('active');
+    if (view === 'map' && map) setTimeout(() => map.invalidateSize(), 50);
+  });
+});
+
+// ---------------------------------------------------------------
+// Map setup
+// ---------------------------------------------------------------
+function initMap() {
+  map = L.map('map', { zoomControl: true }).setView([39.5, -98.5], 4);
+
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+    subdomains: 'abcd',
+    maxZoom: 19
+  }).addTo(map);
+
+  STADIUMS.forEach(stadium => {
+    const icon = L.divIcon({
+      className: '',
+      html: `<div class="bp-pin-wrap"><div class="bp-pin" id="pin-${stadium.id}"></div></div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 18]
+    });
+    const marker = L.marker([stadium.lat, stadium.lng], { icon }).addTo(map);
+    marker.bindPopup(`
+      <div class="popup-team">${stadium.team}</div>
+      <div class="popup-park">${stadium.name} · ${stadium.city}</div>
+      <span class="popup-btn" id="popup-btn-${stadium.id}">View ballpark →</span>
+    `);
+    marker.on('popupopen', () => {
+      const btn = document.getElementById(`popup-btn-${stadium.id}`);
+      if (btn) btn.addEventListener('click', () => openStadiumModal(stadium.id));
+    });
+    markers[stadium.id] = marker;
+  });
+
+  refreshPins();
+}
+
+function refreshPins() {
+  const visitedIds = new Set(visits.map(v => v.stadiumId));
+  STADIUMS.forEach(stadium => {
+    const el = document.getElementById(`pin-${stadium.id}`);
+    if (!el) return;
+    el.classList.toggle('bp-pin--visited', visitedIds.has(stadium.id));
+  });
+}
+
+// ---------------------------------------------------------------
+// Stadium detail modal
+// ---------------------------------------------------------------
+const stadiumModal = document.getElementById('stadiumModal');
+
+async function openStadiumModal(stadiumId) {
+  const stadium = STADIUM_BY_ID[stadiumId];
+  if (!stadium) return;
+  prefillStadiumId = stadiumId;
+
+  document.getElementById('stadiumModalLeague').textContent = stadium.league.toUpperCase();
+  document.getElementById('stadiumModalName').textContent = stadium.name;
+  document.getElementById('stadiumModalTeam').textContent = `${stadium.team} · ${stadium.city}`;
+  document.getElementById('stadiumModalOpened').textContent = stadium.opened;
+  document.getElementById('stadiumModalCapacity').textContent = stadium.capacity.toLocaleString();
+  document.getElementById('stadiumModalCity').textContent = stadium.city;
+  document.getElementById('stadiumModalNote').textContent = stadium.note || '';
+  document.getElementById('stadiumModalBlurb').textContent = 'Loading ballpark info…';
+
+  const img = document.getElementById('stadiumModalImg');
+  const fallback = document.getElementById('stadiumModalImgFallback');
+  img.style.display = 'none';
+  fallback.style.display = 'flex';
+
+  renderMiniVisits(stadiumId);
+  stadiumModal.classList.add('open');
+
+  const media = await fetchStadiumMedia(stadium.wikiTitle);
+  document.getElementById('stadiumModalBlurb').textContent = media.extract || 'No summary available right now.';
+  if (media.image) {
+    img.src = media.image;
+    img.style.display = 'block';
+    fallback.style.display = 'none';
+  }
+}
+
+function renderMiniVisits(stadiumId) {
+  const list = document.getElementById('stadiumModalVisitsList');
+  const here = visits
+    .filter(v => v.stadiumId === stadiumId)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  if (here.length === 0) {
+    list.innerHTML = `<div class="mini-visit-row">Nobody's been yet — be the first!</div>`;
+    return;
+  }
+  list.innerHTML = here.map(v => `
+    <div class="mini-visit-row"><b>${escapeHtml(v.playerName)}</b><span>${formatDate(v.date)}</span></div>
+  `).join('');
+}
+
+document.getElementById('stadiumModalLogBtn').addEventListener('click', () => {
+  closeModal('stadiumModal');
+  openLogModal(prefillStadiumId);
+});
+
+// ---------------------------------------------------------------
+// Log visit modal
+// ---------------------------------------------------------------
+const logModal = document.getElementById('logModal');
+const logStadiumSelect = document.getElementById('logStadiumSelect');
+const starPicker = document.getElementById('starPicker');
+const logPhotoInput = document.getElementById('logPhoto');
+const logPhotoPreviewWrap = document.getElementById('logPhotoPreviewWrap');
+const logStatus = document.getElementById('logStatus');
+
+function populateStadiumSelect() {
+  const leagues = [...new Set(STADIUMS.map(s => s.league))];
+  logStadiumSelect.innerHTML = leagues.map(league => `
+    <optgroup label="${league}">
+      ${STADIUMS.filter(s => s.league === league).map(s =>
+        `<option value="${s.id}">${s.team} — ${s.name}</option>`
+      ).join('')}
+    </optgroup>
+  `).join('');
+}
+
+function openLogModal(stadiumId) {
+  populateStadiumSelect();
+  if (stadiumId) logStadiumSelect.value = stadiumId;
+  document.getElementById('logPlayerName').value = currentPlayer;
+  document.getElementById('logDate').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('logNotes').value = '';
+  selectedRating = 0;
+  updateStars();
+  pendingPhotoFile = null;
+  logPhotoInput.value = '';
+  logPhotoPreviewWrap.innerHTML = '';
+  logStatus.textContent = '';
+  logStatus.className = 'log-status';
+  logModal.classList.add('open');
+}
+
+document.getElementById('logVisitBtn').addEventListener('click', () => openLogModal(null));
+
+starPicker.querySelectorAll('span').forEach(star => {
+  star.addEventListener('click', () => {
+    selectedRating = parseInt(star.dataset.star, 10);
+    updateStars();
+  });
+});
+function updateStars() {
+  starPicker.querySelectorAll('span').forEach(star => {
+    star.classList.toggle('lit', parseInt(star.dataset.star, 10) <= selectedRating);
+  });
+}
+
+logPhotoInput.addEventListener('change', () => {
+  const file = logPhotoInput.files[0];
+  if (!file) { pendingPhotoFile = null; logPhotoPreviewWrap.innerHTML = ''; return; }
+  pendingPhotoFile = file;
+  const reader = new FileReader();
+  reader.onload = e => {
+    logPhotoPreviewWrap.innerHTML = `<img src="${e.target.result}" alt="Preview">`;
+  };
+  reader.readAsDataURL(file);
+});
+
+document.getElementById('logVisitForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const stadiumId = logStadiumSelect.value;
+  const playerName = document.getElementById('logPlayerName').value.trim();
+  const date = document.getElementById('logDate').value;
+  const notes = document.getElementById('logNotes').value.trim();
+
+  if (!stadiumId || !playerName || !date) {
+    logStatus.textContent = 'Fill in the ballpark, name, and date.';
+    logStatus.className = 'log-status error';
+    return;
+  }
+
+  const submitBtn = document.getElementById('logSubmitBtn');
+  submitBtn.disabled = true;
+  logStatus.textContent = 'Saving…';
+  logStatus.className = 'log-status';
+
+  try {
+    let photoURL = null;
+    if (pendingPhotoFile) {
+      const path = `visit-photos/${stadiumId}/${Date.now()}-${pendingPhotoFile.name}`;
+      const storageRef = ref(storage, path);
+      await uploadBytes(storageRef, pendingPhotoFile);
+      photoURL = await getDownloadURL(storageRef);
+    }
+
+    await addDoc(collection(db, 'visits'), {
+      stadiumId,
+      playerName,
+      date,
+      rating: selectedRating,
+      notes,
+      photoURL,
+      createdAt: serverTimestamp()
+    });
+
+    await upsertPlayer(playerName);
+
+    if (playerName !== currentPlayer) {
+      currentPlayer = playerName;
+      localStorage.setItem('bp_playerName', playerName);
+      currentPlayerBadge.textContent = playerName;
+    }
+
+    logStatus.textContent = 'Stamped! ⚾';
+    logStatus.className = 'log-status success';
+    setTimeout(() => closeModal('logModal'), 700);
+  } catch (err) {
+    console.error(err);
+    logStatus.textContent = 'Something went wrong saving that visit. Check your Firebase config.';
+    logStatus.className = 'log-status error';
+  } finally {
+    submitBtn.disabled = false;
+  }
+});
+
+// ---------------------------------------------------------------
+// Modal close handling
+// ---------------------------------------------------------------
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+document.querySelectorAll('[data-close]').forEach(btn => {
+  btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) backdrop.classList.remove('open');
+  });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
+  }
+});
+
+// ---------------------------------------------------------------
+// Leaderboard
+// ---------------------------------------------------------------
+function renderLeaderboard() {
+  const list = document.getElementById('leaderboardList');
+  if (visits.length === 0) {
+    list.innerHTML = `<div class="empty-state">No visits logged yet. Be the first to stamp the passport!</div>`;
+    return;
+  }
+
+  const byPlayer = {};
+  visits.forEach(v => {
+    const key = v.playerName;
+    if (!byPlayer[key]) byPlayer[key] = { name: key, stadiumSet: new Set(), total: 0 };
+    byPlayer[key].stadiumSet.add(v.stadiumId);
+    byPlayer[key].total += 1;
+  });
+
+  const ranked = Object.values(byPlayer)
+    .map(p => ({ name: p.name, unique: p.stadiumSet.size, total: p.total }))
+    .sort((a, b) => b.unique - a.unique || b.total - a.total);
+
+  const maxUnique = ranked[0]?.unique || 1;
+
+  list.innerHTML = ranked.map((p, i) => `
+    <div class="lb-row ${i === 0 ? 'lb-row--top1' : ''}">
+      <div class="lb-rank">${i + 1}</div>
+      <div class="lb-name">${escapeHtml(p.name)}</div>
+      <div class="lb-bar-track"><div class="lb-bar-fill" style="width:${(p.unique / 30) * 100}%"></div></div>
+      <div class="lb-count">${p.unique}/30</div>
+    </div>
+  `).join('');
+}
+
+// ---------------------------------------------------------------
+// Feed
+// ---------------------------------------------------------------
+function renderFeed() {
+  const list = document.getElementById('feedList');
+  if (visits.length === 0) {
+    list.innerHTML = `<div class="empty-state">No visits yet — log one to get the feed going.</div>`;
+    return;
+  }
+  const sorted = [...visits].sort((a, b) => {
+    const aTime = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.date).getTime();
+    const bTime = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.date).getTime();
+    return bTime - aTime;
+  });
+
+  list.innerHTML = sorted.map(v => {
+    const stadium = STADIUM_BY_ID[v.stadiumId];
+    if (!stadium) return '';
+    const stars = v.rating ? '★'.repeat(v.rating) + '☆'.repeat(5 - v.rating) : '';
+    const media = v.photoURL
+      ? `<img class="feed-thumb" src="${v.photoURL}" alt="${escapeHtml(stadium.name)}">`
+      : `<div class="feed-thumb-fallback">⚾</div>`;
+    return `
+      <div class="feed-card">
+        ${media}
+        <div class="feed-body">
+          <div class="feed-top">
+            <span class="feed-name">${escapeHtml(v.playerName)}</span>
+            <span class="feed-date">${formatDate(v.date)}</span>
+          </div>
+          <div class="feed-park">${stadium.team} — ${stadium.name}</div>
+          ${stars ? `<div class="feed-stars">${stars}</div>` : ''}
+          ${v.notes ? `<div class="feed-notes">${escapeHtml(v.notes)}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ---------------------------------------------------------------
+// Stat strip
+// ---------------------------------------------------------------
+function renderStats() {
+  const uniqueStadiums = new Set(visits.map(v => v.stadiumId)).size;
+  const uniquePlayers = new Set(visits.map(v => v.playerName)).size;
+  document.getElementById('statParksCovered').innerHTML = `${uniqueStadiums}<span class="stat-of">/30</span>`;
+  document.getElementById('statTotalVisits').textContent = visits.length;
+  document.getElementById('statPlayers').textContent = Math.max(uniquePlayers, players.length);
+}
+
+// ---------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+function formatDate(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(dateStr + 'T00:00:00');
+  if (isNaN(d)) return dateStr;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// ---------------------------------------------------------------
+// Firestore live listeners
+// ---------------------------------------------------------------
+function listenToVisits() {
+  const q = query(collection(db, 'visits'), orderBy('createdAt', 'desc'));
+  onSnapshot(q, (snap) => {
+    visits = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    refreshPins();
+    renderLeaderboard();
+    renderFeed();
+    renderStats();
+  }, (err) => {
+    console.error('visits listener error:', err);
+    document.getElementById('leaderboardList').innerHTML =
+      `<div class="empty-state">Couldn't load visits. Check that firebase-config.js has your real project keys.</div>`;
+  });
+}
+
+function listenToPlayers() {
+  const q = query(collection(db, 'players'), orderBy('name'));
+  onSnapshot(q, (snap) => {
+    players = snap.docs.map(d => d.data());
+    knownPlayersList.innerHTML = players.map(p => `<option value="${escapeHtml(p.name)}">`).join('');
+    renderStats();
+  }, (err) => console.error('players listener error:', err));
+}
+
+// ---------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------
+initMap();
+listenToVisits();
+listenToPlayers();
+
+</script>
+</body>
+</html>
